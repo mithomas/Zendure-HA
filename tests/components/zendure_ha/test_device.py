@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
@@ -1521,3 +1522,71 @@ def test_aggr_net_grid_charge_lifecycle_ac_vs_dc_only(hass):
     sf = make_device(hass, device_id="sf1", device_name="SF800 Pro")
     assert sf.supports_ac_charge is True
     assert sf.aggrNetGridCharge is not None
+
+
+def test_aggr_charge_does_not_leak_pre_heating_power_across_heat_state_window(hass):
+    """Entering heatState flushes prior charge power and does not integrate across heating."""
+    device = make_device(hass)
+    t0 = datetime(2026, 1, 12, 10, 0, tzinfo=UTC)
+    device.aggrCharge.lastValueUpdate = t0
+    device.aggrDischarge.lastValueUpdate = t0
+
+    with patch("custom_components.zendure_ha.device.dt_util.now", return_value=t0):
+        device.entityUpdate("outputPackPower", 200)
+
+    # 30 minutes of real charging before heating turns on (200 W * 0.5 h = 0.1 kWh)
+    t1 = t0 + timedelta(minutes=30)
+    with patch("custom_components.zendure_ha.device.dt_util.now", return_value=t1):
+        device.entityUpdate("heatState", 1)
+        device.entityUpdate("outputPackPower", 90)
+
+    assert device.aggrCharge.asNumber == pytest.approx(0.1)
+    assert device.aggrCharge.last_value == 0.0
+
+    # 60 minutes of battery heating at 90-100 W
+    t2 = t1 + timedelta(minutes=30)
+    with patch("custom_components.zendure_ha.device.dt_util.now", return_value=t2):
+        device.entityUpdate("outputPackPower", 100)
+
+    t3 = t1 + timedelta(minutes=60)
+    with patch("custom_components.zendure_ha.device.dt_util.now", return_value=t3):
+        device.entityUpdate("heatState", 0)
+        device.entityUpdate("outputPackPower", 0)
+
+    # Heating interval [t1, t3] must not add any energy to aggrCharge
+    assert device.aggrCharge.asNumber == pytest.approx(0.1)
+    assert device.aggrCharge.last_value == 0.0
+
+
+async def test_mqtt_properties_same_payload_heat_state_and_output_pack_power(hass):
+    """Same-payload outputPackPower and heatState updates do not accumulate heating energy."""
+    device = make_device(hass)
+    t0 = datetime(2026, 1, 12, 10, 0, tzinfo=UTC)
+    device.aggrCharge.lastValueUpdate = t0
+    device.aggrDischarge.lastValueUpdate = t0
+
+    # Payload where outputPackPower appears before heatState when heating starts
+    with patch("custom_components.zendure_ha.device.dt_util.now", return_value=t0):
+        await device.mqttProperties({"properties": {"outputPackPower": 90, "heatState": 1}}, "mqtt")
+
+    assert device.heatState.is_on is True
+    assert device.aggrCharge.asNumber == pytest.approx(0.0)
+    assert device.aggrCharge.last_value == 0.0
+
+    # 1 hour later, heating stops in a single payload where heatState appears before outputPackPower
+    t1 = t0 + timedelta(hours=1)
+    with patch("custom_components.zendure_ha.device.dt_util.now", return_value=t1):
+        await device.mqttProperties({"properties": {"heatState": 0, "outputPackPower": 0}}, "mqtt")
+
+    assert device.heatState.is_on is False
+    assert device.aggrCharge.asNumber == pytest.approx(0.0)
+    assert device.aggrCharge.last_value == 0.0
+
+    # Subsequent real charging after heating finishes is counted normally
+    t2 = t1 + timedelta(hours=1)
+    with patch("custom_components.zendure_ha.device.dt_util.now", return_value=t1):
+        await device.mqttProperties({"properties": {"outputPackPower": 300}}, "mqtt")
+    with patch("custom_components.zendure_ha.device.dt_util.now", return_value=t2):
+        await device.mqttProperties({"properties": {"outputPackPower": 0}}, "mqtt")
+
+    assert device.aggrCharge.asNumber == pytest.approx(0.3)

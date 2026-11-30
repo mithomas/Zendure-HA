@@ -409,10 +409,11 @@ class ZendureDevice(EntityDevice):
                         if value == 0:
                             self.aggrSwitchCount.update_value(1 + self.aggrSwitchCount.asNumber)
                     case "outputPackPower":
-                        if not self.heatState.is_on:
-                            self.aggrCharge.aggregate(dt_util.now(), value)
+                        self.aggrCharge.aggregate(dt_util.now(), 0 if self.heatState.is_on else value)
                         self.aggrDischarge.aggregate(dt_util.now(), 0)
                         self.batInOut.update_value(self.batteryOutput.asInt - self.batteryInput.asInt)
+                    case "heatState":
+                        self.aggrCharge.aggregate(dt_util.now(), 0 if self.heatState.is_on else self.batteryInput.asInt)
                     case "packInputPower":
                         self.aggrCharge.aggregate(dt_util.now(), 0)
                         self.aggrDischarge.aggregate(dt_util.now(), value)
@@ -765,8 +766,14 @@ class ZendureDevice(EntityDevice):
                 self.setStatus()
 
         if isinstance(payload, dict) and (properties := payload.get("properties", None)) and len(properties) > 0:
+            has_heat_state = "heatState" in properties
+            if has_heat_state and bool(properties["heatState"]):
+                self.entityUpdate("heatState", properties["heatState"])
             for key, value in properties.items():
-                self.entityUpdate(key, value)
+                if key != "heatState":
+                    self.entityUpdate(key, value)
+            if has_heat_state and not bool(properties["heatState"]):
+                self.entityUpdate("heatState", properties["heatState"])
 
         # update the battery properties
         if isinstance(payload, dict) and (batprops := payload.get("packData", None)):
