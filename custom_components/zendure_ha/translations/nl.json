@@ -123,6 +123,9 @@
       },
       "soc_set": {
         "name": "SOC Maximaal"
+      },
+      "polling_interval": {
+        "name": "ZenSDK-peilingsinterval"
       }
     },
     "sensor": {

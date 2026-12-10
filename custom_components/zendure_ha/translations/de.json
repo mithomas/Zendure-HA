@@ -125,6 +125,9 @@
       },
       "soc_set": {
         "name": "SoC-Zielwert"
+      },
+      "polling_interval": {
+        "name": "ZenSDK-Abfrageintervall"
       }
     },
     "sensor": {

@@ -60,6 +60,10 @@ _HTTP_RETRYABLE_ERRORS = (
 )
 HTTP_BACKOFF_FAILURE_THRESHOLD = 2
 HTTP_RETRY_ATTEMPTS = 2
+DEFAULT_REPORT_TTL_SECONDS = 300
+DEFAULT_ZENSDK_POLL_INTERVAL = 60
+MIN_ZENSDK_POLL_INTERVAL = 60
+MAX_ZENSDK_POLL_INTERVAL = 7200
 SF4000_INTERNAL_BATTERY_PACK_TYPE = 70
 
 
@@ -756,12 +760,16 @@ class ZendureDevice(EntityDevice):
         command["timestamp"] = int(datetime.now().timestamp())
         self.mqttPublish(self.topic_function, command)
 
+    def _report_ttl(self) -> timedelta:
+        """Return how long a device report keeps the device online."""
+        return timedelta(seconds=DEFAULT_REPORT_TTL_SECONDS)
+
     async def mqttProperties(self, payload: Any, source: Literal["http", "mqtt"] | None = None) -> bool:
         report_applied = self._report_has_device_data(payload)
 
         if report_applied:
             was_offline = self.lastseen == datetime.min
-            self.lastseen = datetime.now() + timedelta(minutes=5)
+            self.lastseen = datetime.now() + self._report_ttl()
             if was_offline:
                 self.setStatus()
 
@@ -1190,6 +1198,7 @@ class ZendureZenSdk(ZendureDevice):
         self.session = async_get_clientsession(hass, verify_ssl=False)
         self._http_failures = 0
         self._http_block_until = datetime.min
+        self._last_data_refresh_poll = datetime.min
         super().__init__(hass, deviceId, name, model, definition, parent)
         self.connection = ZendureRestoreSelect(
             self,
@@ -1198,7 +1207,52 @@ class ZendureZenSdk(ZendureDevice):
             self.mqttSelect,
             ConnectionMode.CLOUD,
         )
+        self.pollingInterval = ZendureRestoreNumber(
+            self,
+            "pollingInterval",
+            self._update_polling_interval,
+            None,
+            "s",
+            "duration",
+            MAX_ZENSDK_POLL_INTERVAL,
+            MIN_ZENSDK_POLL_INTERVAL,
+            NumberMode.BOX,
+            True,
+            initial_value=DEFAULT_ZENSDK_POLL_INTERVAL,
+        )
         self.httpid = 0
+
+    @property
+    def polling_interval_seconds(self) -> int:
+        """Return the configured ZenSDK HTTP polling interval in seconds."""
+        interval = getattr(getattr(self, "pollingInterval", None), "asInt", 0)
+        return max(MIN_ZENSDK_POLL_INTERVAL, interval or DEFAULT_ZENSDK_POLL_INTERVAL)
+
+    def _report_ttl(self) -> timedelta:
+        """Return how long a device report keeps the device online."""
+        return timedelta(seconds=max(DEFAULT_REPORT_TTL_SECONDS, self.polling_interval_seconds + 60))
+
+    def _update_polling_interval(self, _entity: ZendureRestoreNumber, _value: Any) -> None:
+        """Refresh the online expiration window when the polling interval changes."""
+        if self.lastseen != datetime.min:
+            base_time = self._last_data_refresh_poll if self._last_data_refresh_poll != datetime.min else datetime.now()
+            self.lastseen = max(self.lastseen, base_time + self._report_ttl())
+
+    def _is_http_data_refresh_due(self, now: datetime | None = None) -> bool:
+        """Return whether the configured ZenSDK polling interval has elapsed."""
+        if self._last_data_refresh_poll == datetime.min:
+            return True
+        now = now or datetime.now()
+        elapsed = (now - self._last_data_refresh_poll).total_seconds()
+        return elapsed >= self.polling_interval_seconds - 1
+
+    async def _poll_http_data_refresh(self) -> None:
+        """Run a scheduled HTTP report refresh when the device's polling interval is due."""
+        now = datetime.now()
+        if not self._is_http_data_refresh_due(now):
+            return
+        self._last_data_refresh_poll = now
+        await self._refresh_http_report()
 
     def _calculate_backoff_delay(self) -> int:
         """Calculate linear backoff delay after 2 failures in seconds with 10s max."""
@@ -1213,6 +1267,7 @@ class ZendureZenSdk(ZendureDevice):
         from .api import Api
 
         self.mqtt = None
+        self._last_data_refresh_poll = datetime.min
         Api.update_cloud_mqtt_state()
         match select.value:
             case ConnectionMode.CLOUD:
@@ -1237,7 +1292,9 @@ class ZendureZenSdk(ZendureDevice):
             await self.httpPost("properties/write", {"properties": {entity.propertyName: value}})
 
     async def dataRefresh(self, update_count: int) -> None:
-        if self.connection.value == ConnectionMode.ZENSDK or (update_count == 0 and not self.online):
+        if self.connection.value == ConnectionMode.ZENSDK:
+            await self._poll_http_data_refresh()
+        elif update_count == 0 and not self.online:
             await self._refresh_http_report()
 
     async def power_get(self) -> bool:
@@ -1451,6 +1508,7 @@ class ZendureZenSDKWithLocalMQTT(ZendureZenSdk):
         from .api import Api
 
         self._mqtt_entities_received.clear()
+        self._last_data_refresh_poll = datetime.min
         Api.update_cloud_mqtt_state()
         if select.value == ConnectionMode.ZENSDK_WITH_LOCAL_MQTT:
             Api.mqttCloud.unsubscribe(f"/{self.prodkey}/{self.deviceId}/#")
@@ -1523,7 +1581,7 @@ class ZendureZenSDKWithLocalMQTT(ZendureZenSdk):
                 parsed_value = float(parsed_value) * 10 + 2731
             self._mqtt_entities_received.add(entity_name)
             self.entityUpdate(entity_name, parsed_value)
-            self.lastseen = datetime.now() + timedelta(minutes=5)
+            self.lastseen = datetime.now() + self._report_ttl()
             self.setStatus()
         except Exception as e:
             _LOGGER.error(
@@ -1604,7 +1662,7 @@ class ZendureZenSDKWithLocalMQTT(ZendureZenSdk):
 
     async def dataRefresh(self, update_count: int) -> None:
         if self.connection.value == ConnectionMode.ZENSDK_WITH_LOCAL_MQTT:
-            await self._refresh_http_report()
+            await self._poll_http_data_refresh()
             return
         await super().dataRefresh(update_count)
 

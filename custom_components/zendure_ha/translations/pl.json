@@ -114,6 +114,9 @@
       },
       "min_battery_output_power": {
         "name": "Minimalne rozładowanie"
+      },
+      "polling_interval": {
+        "name": "Interwał odpytywania ZenSDK"
       }
     },
     "sensor": {

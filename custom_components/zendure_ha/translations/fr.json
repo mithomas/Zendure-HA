@@ -126,6 +126,9 @@
       },
       "soc_set": {
         "name": "SOC maximum"
+      },
+      "polling_interval": {
+        "name": "Intervalle d'interrogation ZenSDK"
       }
     },
     "sensor": {

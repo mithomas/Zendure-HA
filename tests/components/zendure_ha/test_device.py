@@ -889,7 +889,7 @@ def test_local_mqtt_battery_message_updates_last_mqtt_report(hass):
 
 
 class TestZenSdkDataRefresh:
-    """Verify ZenSDK devices poll on every coordinator cycle."""
+    """Verify ZenSDK devices poll on every coordinator cycle or configured interval."""
 
     async def test_data_refresh_polls_on_non_zero_update_count(self, hass):
         """dataRefresh must call httpGet on cycles after the first when in ZenSDK mode."""
@@ -918,6 +918,66 @@ class TestZenSdkDataRefresh:
         with patch.object(device, "httpGet", new_callable=AsyncMock, return_value={}) as mock_get:
             await device.dataRefresh(5)
             mock_get.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        "connection_mode",
+        [ConnectionMode.ZENSDK, ConnectionMode.ZENSDK_WITH_LOCAL_MQTT],
+    )
+    async def test_data_refresh_respects_custom_polling_interval(self, hass, connection_mode):
+        """dataRefresh should throttle HTTP polling to the per-device pollingInterval."""
+        device = cast(
+            "SolarFlow800Pro",
+            make_device(
+                hass,
+                device_cls=SolarFlow800Pro,
+                device_id="sf800-interval",
+                product_model="SolarFlow 800 Pro",
+            ),
+        )
+        device.connection.update_value(connection_mode)
+        await device.pollingInterval.async_set_native_value(900)
+
+        t0 = datetime(2026, 12, 10, 10, 0, 0, tzinfo=UTC).replace(tzinfo=None)
+        with (
+            patch("custom_components.zendure_ha.device.datetime") as mock_dt,
+            patch.object(device, "httpGet", new_callable=AsyncMock, return_value={}) as mock_get,
+        ):
+            mock_dt.now.return_value = t0
+            mock_dt.min = datetime.min
+            await device.dataRefresh(1)
+            assert mock_get.await_count == 1
+
+            # 60s and 840s later: still within the 900s interval -> skipped
+            mock_dt.now.return_value = t0 + timedelta(seconds=60)
+            await device.dataRefresh(2)
+            mock_dt.now.return_value = t0 + timedelta(seconds=840)
+            await device.dataRefresh(14)
+            assert mock_get.await_count == 1
+
+            # 900s later: interval elapsed -> polls again
+            mock_dt.now.return_value = t0 + timedelta(seconds=900)
+            await device.dataRefresh(15)
+            assert mock_get.await_count == 2
+
+    async def test_polling_interval_extends_lastseen_ttl(self, hass):
+        """A polling interval above 5 minutes should keep lastseen valid until the next poll."""
+        device = cast(
+            "SolarFlow800Pro",
+            make_device(
+                hass,
+                device_cls=SolarFlow800Pro,
+                device_id="sf800-ttl",
+                product_model="SolarFlow 800 Pro",
+            ),
+        )
+        device.connection.update_value(ConnectionMode.ZENSDK)
+        await device.pollingInterval.async_set_native_value(900)
+
+        before = datetime.now()
+        with patch.object(device, "register_pending_entities"):
+            await device.mqttProperties({"properties": {"electricLevel": 55}}, "http")
+
+        assert device.lastseen >= before + timedelta(seconds=960)
 
 
 class TestHttpConnectionClose:

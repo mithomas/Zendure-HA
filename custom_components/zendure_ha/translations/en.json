@@ -136,6 +136,9 @@
       },
       "soc_set": {
         "name": "Target SoC"
+      },
+      "polling_interval": {
+        "name": "ZenSDK Polling Interval"
       }
     },
     "sensor": {
