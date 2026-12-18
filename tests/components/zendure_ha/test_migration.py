@@ -331,3 +331,50 @@ def test_check_entities_finds_device_by_device_id_when_sn_identifier_stripped(ha
     updated_entity = entity_registry.async_get("sensor.sf800pro_767_bat_in_out")
     assert updated_entity is not None, "check_entities did not find device by deviceId fallback"
     assert updated_entity.entity_id == "sensor.sf800pro_767_bat_in_out"
+
+
+async def test_async_migrate_preserves_foreign_integration_entity_on_target_id(hass):
+    """async_migrate must not remove an entity belonging to another integration on the target entity_id."""
+    entry = make_config_entry()
+    entry.add_to_hass(hass)
+
+    device_registry_module = import_module("homeassistant.helpers.device_registry")
+    entity_registry_module = import_module("homeassistant.helpers.entity_registry")
+    device_registry = device_registry_module.async_get(hass)
+    entity_registry = entity_registry_module.async_get(hass)
+
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, "CE3A31513")},
+        name="AB2000X 31513",
+        model="AB2000X",
+        serial_number="CE3A31513",
+    )
+    # Foreign integration entity already holds the target entity_id
+    foreign_entity = entity_registry.async_get_or_create(
+        "sensor",
+        "dsmr",
+        "dsmr_unique_power",
+        object_id_base="ab2000x_513_max_temp",
+    )
+    assert foreign_entity.entity_id == "sensor.ab2000x_513_max_temp"
+
+    own_entity = entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "ab2000x_max_temp",
+        object_id_base="ab2000x_max_temp",
+        config_entry=entry,
+        device_id=device_entry.id,
+        translation_key="max_temp",
+    )
+    assert own_entity.entity_id == "sensor.ab2000x_max_temp"
+
+    with patch.object(Migration, "_update_files", return_value=False):
+        await Migration.async_migrate(hass, entry.entry_id)
+
+    still_foreign = entity_registry.async_get("sensor.ab2000x_513_max_temp")
+    assert still_foreign is not None
+    assert still_foreign.platform == "dsmr"
+    assert still_foreign.unique_id == "dsmr_unique_power"
+    assert entity_registry.async_get("sensor.ab2000x_max_temp") is not None

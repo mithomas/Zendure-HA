@@ -186,16 +186,20 @@ class Migration:
                                 or entity.unique_id != unique_id
                                 or entity.translation_key != uniqueid
                             ):
-                                if entity.entity_id != entityid:
+                                if (
+                                    entity.entity_id != entityid
+                                    and (other := entity_registry.async_get(entityid)) is not None
+                                    and other.platform == DOMAIN
+                                ):
                                     entity_registry.async_remove(entityid)
-                                if (rstate := data.last_states.pop(entity.entity_id, None)) is not None:
-                                    data.last_states[entityid] = rstate
                                 entity_registry.async_update_entity(
                                     entity.entity_id,
                                     new_unique_id=unique_id,
                                     new_entity_id=entityid,
                                     translation_key=uniqueid,
                                 )
+                                if (rstate := data.last_states.pop(entity.entity_id, None)) is not None:
+                                    data.last_states[entityid] = rstate
                                 _LOGGER.debug("Migrated entity %s -> %s", entity.entity_id, entityid)
                                 changes.append((entity.entity_id, entityid))
                     except Exception as e:
