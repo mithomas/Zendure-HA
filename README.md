@@ -42,6 +42,13 @@ This Home Assistant integration connects your Zendure devices to Home Assistant,
   - SF2400 AC
   - SF2400 AC+
   - SF2400 Pro
+  - SF3000 Mix AC+
+  - SF3600 Max
+  - SF3680 Mix AC+
+  - SF3680 Mix Pro
+  - SF4000 AC+
+  - SF4000 Mix AC+
+  - SF4000 Mix Pro
   - SuperBase V6400 (?)
   - SuperBase V4600 not yet supported using the token
 

@@ -28,4 +28,23 @@ class SolarFlow4000ACPlus(ZendureZenSdk):
         return self.offGrid.asInt
 
 
+class SolarFlow3000Mix(SolarFlow4000ACPlus):
+    """Zendure SolarFlow 3000 Mix AC+ device."""
+
+    def __init__(self, hass: HomeAssistant, deviceId: str, prodName: str, definition: Any) -> None:
+        """Initialise SolarFlow3000Mix."""
+        super().__init__(hass, deviceId, prodName, definition)
+        self.setLimits(-3000, 3000)
+
+
+class SolarFlow3600Mix(SolarFlow4000ACPlus):
+    """Zendure SolarFlow 3600/3680/4000 Mix and Max devices rated at 3600 W."""
+
+    def __init__(self, hass: HomeAssistant, deviceId: str, prodName: str, definition: Any) -> None:
+        """Initialise SolarFlow3600Mix."""
+        super().__init__(hass, deviceId, prodName, definition)
+        self.setLimits(-3600, 3600)
+        self.maxSolar = -3000
+
+
 SolarFlow4000AC_Plus = SolarFlow4000ACPlus

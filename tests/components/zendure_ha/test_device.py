@@ -1541,6 +1541,45 @@ async def test_solarflow_4000_device_initialization(hass):
     assert device.pwr_offgrid == 0
 
 
+@pytest.mark.parametrize(
+    ("product_model", "expected_charge", "expected_discharge", "expected_solar"),
+    [
+        ("SolarFlow 3000 Mix AC+", -3000, 3000, -2400),
+        ("solarFlow3000MixAC+", -3000, 3000, -2400),
+        ("SolarFlow 3600 Max", -3600, 3600, -3000),
+        ("solarFlow3600Max", -3600, 3600, -3000),
+        ("SolarFlow 3680 Mix AC+", -3600, 3600, -3000),
+        ("SolarFlow 3680 Mix Pro", -3600, 3600, -3000),
+        ("SolarFlow 4000 Mix AC+", -3600, 3600, -3000),
+        ("SolarFlow 4000 Mix Pro", -3600, 3600, -3000),
+    ],
+)
+async def test_solarflow_mix_and_max_device_models_initialization(
+    hass,
+    product_model,
+    expected_charge,
+    expected_discharge,
+    expected_solar,
+):
+    """Mix and Max series models map in Api.createdevice with their rated limits."""
+    from custom_components.zendure_ha.api import Api
+
+    key = product_model.lower().strip()
+    cls = Api.createdevice.get(key) or Api.createdevice.get(key.replace(" ", ""))
+    assert cls is not None
+    definition = make_device_definition(
+        device_id="sf_mix_test",
+        device_name="SF Mix",
+        product_model=product_model,
+    )
+    device = cls(hass, "sf_mix_test", "SF Mix", definition)
+    assert device.charge_limit == expected_charge
+    assert device.discharge_limit == expected_discharge
+    assert device.maxSolar == expected_solar
+    assert hasattr(device, "offGrid")
+    assert hasattr(device, "aggrOffGrid")
+
+
 async def test_hub_charge_power_is_always_zero(hass):
     """Hub1200 and Hub2000 do not support AC charging and always report 0W charge."""
     def1200 = make_device_definition(device_id="hub1", device_name="Hub 1200", product_model="hub 1200")
