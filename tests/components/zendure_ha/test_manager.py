@@ -31,6 +31,7 @@ from custom_components.zendure_ha.manager import (
 
 from .common import (
     attach_devices,
+    config_entry_data,
     make_device,
     make_manager,
     make_p1_event,
@@ -9029,6 +9030,50 @@ class TestP1RoutingPipeline:
             mock_route.assert_awaited_once()
             assert mock_route.await_args is not None
             assert mock_route.await_args.args[0] == 2500
+
+    async def test_p1_and_total_solar_entities_follow_entity_registry_rename(self, hass):
+        """Renaming the configured P1 or total solar entity updates config_entry.data and rebinds P1 tracking."""
+        manager = make_manager(
+            hass,
+            config_data={
+                **config_entry_data(),
+                "p1meter": "sensor.old_p1",
+                "total_solar": "sensor.old_solar",
+            },
+            operation=ManagerMode.MATCHING,
+        )
+        entry = manager.config_entry
+        assert entry is not None
+        cast("Any", entry).add_to_hass(hass)
+        manager.update_p1meter("sensor.old_p1")
+
+        rename_p1_event = Mock()
+        rename_p1_event.data = {
+            "action": "update",
+            "entity_id": "sensor.new_p1",
+            "old_entity_id": "sensor.old_p1",
+            "changes": {"entity_id": "sensor.old_p1"},
+        }
+        with patch.object(manager, "update_p1meter", wraps=manager.update_p1meter) as spy_update:
+            await manager._p1_entity_renamed(rename_p1_event)
+            spy_update.assert_called_once_with("sensor.new_p1")
+
+        assert entry.data["p1meter"] == "sensor.new_p1"
+        assert entry.data["total_solar"] == "sensor.old_solar"
+
+        rename_solar_event = Mock()
+        rename_solar_event.data = {
+            "action": "update",
+            "entity_id": "sensor.new_solar",
+            "old_entity_id": "sensor.old_solar",
+            "changes": {"entity_id": "sensor.old_solar"},
+        }
+        await manager._p1_entity_renamed(rename_solar_event)
+        assert entry.data["total_solar"] == "sensor.new_solar"
+
+        manager.update_p1meter(None)
+        assert manager.p1meterEvent is None
+        assert manager._p1_registry_unsub is None
 
 
 class TestP1RoutingSerialization:

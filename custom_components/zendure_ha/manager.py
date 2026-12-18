@@ -23,7 +23,8 @@ from homeassistant.components import bluetooth
 from homeassistant.components.number import NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_entity_registry_updated_event, async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.loader import async_get_integration
 
@@ -696,6 +697,7 @@ class ZendureManager(DataUpdateCoordinator[None], EntityDevice):
         self.zero_next = datetime.min
         self.zero_fast = datetime.min
         self.p1meterEvent: Callable[[], None] | None = None
+        self._p1_registry_unsub: Callable[[], None] | None = None
         self.p1_history: deque[int] = deque([25, -25], maxlen=8)
         self.p1_factor = 1
         self.p1_charge_lag_last_update = datetime.min
@@ -2108,12 +2110,40 @@ class ZendureManager(DataUpdateCoordinator[None], EntityDevice):
         self._cancel_p1_followup(clear_latest=True)
         if self.p1meterEvent:
             self.p1meterEvent()
+        if self._p1_registry_unsub is not None:
+            self._p1_registry_unsub()
+            self._p1_registry_unsub = None
         if p1meter:
             self.p1meterEvent = async_track_state_change_event(self.hass, [p1meter], self._p1_changed)
+            total_solar = self.config_entry.data.get(CONF_TOTAL_SOLAR) if self.config_entry else None
+            tracked_ids = list({eid for eid in (p1meter, total_solar) if isinstance(eid, str) and eid})
+            self._p1_registry_unsub = async_track_entity_registry_updated_event(
+                self.hass,
+                tracked_ids,
+                self._p1_entity_renamed,
+            )
             if (entity := self.hass.states.get(p1meter)) is not None:
                 self._p1_factor_for_state(entity)
         else:
             self.p1meterEvent = None
+
+    async def _p1_entity_renamed(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        """Update config entry and rebind P1 tracking when a configured meter or solar entity is renamed."""
+        data = event.data
+        if data.get("action") != "update" or "old_entity_id" not in data or self.config_entry is None:
+            return
+        old_id = data["old_entity_id"]
+        new_id = data["entity_id"]
+        new_data = dict(self.config_entry.data)
+        updated = False
+        for key in (CONF_P1METER, CONF_TOTAL_SOLAR):
+            if new_data.get(key) == old_id:
+                new_data[key] = new_id
+                updated = True
+        if updated:
+            if self.hass.config_entries.async_get_entry(self.config_entry.entry_id) is not None:
+                self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
+            self.update_p1meter(new_data.get(CONF_P1METER, "sensor.power_actual"))
 
     def _p1_factor_for_state(self, state: Any) -> int:
         """Resolve and cache the watt multiplier from a state's unit_of_measurement."""
