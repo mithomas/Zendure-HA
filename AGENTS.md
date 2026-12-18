@@ -68,17 +68,23 @@ Run at least:
 - Align dependency bumps (`bleak-retry-connector`, `paho-mqtt>=2.1.0`, `ruff`, test collection pins) with upstream to maintain compatibility with newer HomeAssistant core releases.
 
 ### Tracking Upstream Changes Across Syncs
-Because selective porting does not create a git merge commit, the git merge-base remains at the original fork point. To track what has already been reviewed and isolate newly added upstream commits in future syncs:
-1. Fetch upstream and review new commits:
-   `git fetch upstream`
-   `git log --oneline sync/upstream-YYYY-MM-DD..upstream/master`
-2. Present a summary of candidate changes to the user and allow excluding specific commits before integrating.
-3. Surgically cherry-pick or port approved changes.
-4. Place a git tag on the audited upstream commit:
-   `git tag sync/upstream-YYYY-MM-DD <upstream-commit-sha>`
-5. Baseline ledger:
+Because selective porting does not create a git merge commit, the git merge-base remains at the original fork point. `UPSTREAM_INTEGRATION.md` is the canonical ledger of audited upstream commits, architectural mappings between `custom` and upstream `2.0-beta`, ported improvements, already-covered functionality, and intentionally excluded V2 changes.
+
+On every upstream audit or synchronization, automatically follow this workflow:
+1. Read `UPSTREAM_INTEGRATION.md` first to check the last audited baseline tags/SHAs, module mapping, already-covered functionality, and excluded V2 changes.
+2. Fetch upstream tags and branches and review only new commits since the last recorded baseline tags:
+   `git fetch upstream --tags`
+   `git log --oneline <last-master-sync-tag>..upstream/master`
+   `git log --oneline <last-v2-sync-tag>..upstream/main`
+3. Classify new upstream commits against `UPSTREAM_INTEGRATION.md`, present a summary of candidate changes to the user, and allow excluding specific commits before integrating.
+4. Surgically cherry-pick or port approved changes into `custom`.
+5. Update `UPSTREAM_INTEGRATION.md` (and the baseline ledger below) with the newly audited commits, ported improvements, and any newly excluded changes, and place git tags on the audited upstream commits:
+   `git tag sync/upstream-YYYY-MM-DD <upstream-master-sha>`
+   `git tag sync/upstream-v2-YYYY-MM-DD <upstream-main-sha>`
+6. Baseline ledger (see `UPSTREAM_INTEGRATION.md` for full details):
    - 2026-10-16: Upstream audited up to `8d59bac4` (PR #1701 / tag 1.4.4+). Tag: `sync/upstream-2026-10-16`.
    - 2026-11-15: Upstream audited up to `e67b04e4` (PR #1760 / tag 1.4.4+). Tag: `sync/upstream-2026-11-15`.
+   - 2026-12-18: Upstream `master` audited up to `0b7b848f` (tag 1.4.6+) and `main` (2.0-beta) audited up to `40d7845f` (tag 2.0.0-pre7+). Tags: `sync/upstream-2026-12-18`, `sync/upstream-v2-2026-12-18`.
 
 
 ## Commit Message Style
