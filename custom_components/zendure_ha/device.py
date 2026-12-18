@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -44,6 +45,10 @@ CONST_HEADER_CLOSE = {**CONST_HEADER, "Connection": "close"}
 CONST_TIMEOUT = ClientTimeout(total=5, connect=2, sock_connect=2, sock_read=3)
 FULL_SOC_PERCENT = 100
 SF_COMMAND_CHAR = "0000c304-0000-1000-8000-00805f9b34fb"
+_BLE_SECRET_PATTERN = re.compile(
+    r'("(?:token|password|psw|pwd|passwd|wifiPsw)"\s*:\s*)"(?:[^"\\]|\\.)*"',
+    re.IGNORECASE,
+)
 SOC_LIMIT_BY_DEVICE_STATE = {
     DeviceState.SOCFULL: SocLimitState.FULL,
     DeviceState.SOCNEARLYFULL: SocLimitState.NEARLY_FULL,
@@ -1070,7 +1075,7 @@ class ZendureDevice(EntityDevice):
             payload = json.dumps(command, default=lambda o: o.__dict__)
             b = bytearray()
             b.extend(map(ord, payload))
-            _LOGGER.info("BLE command: %s => %s", self.name, payload)
+            _LOGGER.info("BLE command: %s => %s", self.name, _BLE_SECRET_PATTERN.sub(r'\1"***"', payload))
             await client.write_gatt_char(SF_COMMAND_CHAR, b, response=False)
         except Exception as err:
             _LOGGER.warning("BLE error: %s", err)

@@ -1728,3 +1728,35 @@ async def test_mqtt_properties_same_payload_heat_state_and_output_pack_power(has
         await device.mqttProperties({"properties": {"outputPackPower": 0}}, "mqtt")
 
     assert device.aggrCharge.asNumber == pytest.approx(0.3)
+
+
+async def test_ble_command_masks_wifi_credentials_and_tokens_in_logs(hass, caplog):
+    """bleCommand must mask password and token fields in log output while writing raw bytes over GATT."""
+    import json
+    import logging
+
+    device = make_device(hass)
+    client = Mock()
+    client.write_gatt_char = AsyncMock()
+    payload = {
+        "iotUrl": "192.168.1.10",
+        "messageId": 1002,
+        "method": "token",
+        "password": "s3cret-wifi-password",
+        "ssid": "HomeWiFi",
+        "token": "tok3n-value-123",
+    }
+
+    with caplog.at_level(logging.INFO, logger="custom_components.zendure_ha.device"):
+        await device.bleCommand(client, payload)
+
+    assert "s3cret-wifi-password" not in caplog.text
+    assert "tok3n-value-123" not in caplog.text
+    assert '"password": "***"' in caplog.text
+    assert '"token": "***"' in caplog.text
+
+    client.write_gatt_char.assert_awaited_once()
+    written_bytes = client.write_gatt_char.await_args.args[1]
+    written_data = json.loads(bytes(written_bytes).decode("utf-8"))
+    assert written_data["password"] == payload["password"]
+    assert written_data["token"] == payload["token"]
