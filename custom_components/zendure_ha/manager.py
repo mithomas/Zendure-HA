@@ -8,7 +8,7 @@ import json
 import logging
 import traceback
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -1203,7 +1203,7 @@ class ZendureManager(DataUpdateCoordinator[None], EntityDevice):
             return
 
         try:
-            p1 = int(self.p1_factor * float(state.state))
+            p1 = int(self._p1_factor_for_state(state) * float(state.state))
         except (TypeError, ValueError):
             return
 
@@ -2110,13 +2110,21 @@ class ZendureManager(DataUpdateCoordinator[None], EntityDevice):
             self.p1meterEvent()
         if p1meter:
             self.p1meterEvent = async_track_state_change_event(self.hass, [p1meter], self._p1_changed)
-            if (entity := self.hass.states.get(p1meter)) is not None and entity.attributes.get(
-                "unit_of_measurement",
-                "W",
-            ) in ("kW", "kilowatt", "kilowatts"):
-                self.p1_factor = 1000
+            if (entity := self.hass.states.get(p1meter)) is not None:
+                self._p1_factor_for_state(entity)
         else:
             self.p1meterEvent = None
+
+    def _p1_factor_for_state(self, state: Any) -> int:
+        """Resolve and cache the watt multiplier from a state's unit_of_measurement."""
+        attributes = getattr(state, "attributes", None)
+        if isinstance(attributes, Mapping):
+            uom = attributes.get("unit_of_measurement")
+            if uom in ("kW", "kilowatt", "kilowatts"):
+                self.p1_factor = 1000
+            elif uom in ("W", "watt", "watts"):
+                self.p1_factor = 1
+        return self.p1_factor
 
     def writeSimulation(self, time: datetime, p1: int) -> None:
         if not Path("simulation.csv").exists():
@@ -2168,7 +2176,7 @@ class ZendureManager(DataUpdateCoordinator[None], EntityDevice):
             return None
 
         try:
-            return int(self.p1_factor * float(new_state.state))
+            return int(self._p1_factor_for_state(new_state) * float(new_state.state))
         except (TypeError, ValueError):
             return None
 

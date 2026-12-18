@@ -9004,6 +9004,32 @@ class TestP1RoutingPipeline:
 
         assert list(manager.p1_history) == [100]
 
+    async def test_p1_unit_factor_resolved_from_late_loading_kw_state(self, hass):
+        """A kW P1 sensor that had no state at update_p1meter time still scales by 1000 when its state arrives."""
+        manager = make_manager(hass, operation=ManagerMode.MATCHING)
+        manager.zero_fast = datetime.min
+        manager.zero_next = datetime.min
+        _mock_prepared_power_routing(manager)
+
+        # At setup time sensor.power_actual is not in hass.states yet, so p1_factor starts at 1
+        manager.update_p1meter("sensor.power_actual")
+        assert manager.p1_factor == 1
+
+        # Later, the P1 integration loads and reports 2.5 kW
+        hass.states.async_set("sensor.power_actual", "2.5", {"unit_of_measurement": "kW"})
+        kw_state = hass.states.get("sensor.power_actual")
+        event = Mock()
+        event.data = {"new_state": kw_state, "old_state": None, "entity_id": "sensor.power_actual"}
+
+        assert manager._p1_value_from_event(event) == 2500
+        assert manager.p1_factor == 1000
+
+        with patch.object(manager, "_route_p1_update", new_callable=AsyncMock) as mock_route:
+            await manager._force_routing_update()
+            mock_route.assert_awaited_once()
+            assert mock_route.await_args is not None
+            assert mock_route.await_args.args[0] == 2500
+
 
 class TestP1RoutingSerialization:
     """Verify that P1 routing uses one current device-and-meter snapshot."""
