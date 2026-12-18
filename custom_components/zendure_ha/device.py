@@ -71,6 +71,14 @@ class ZendureBattery(EntityDevice):
     """Zendure Battery class for devices."""
 
     @staticmethod
+    def has_internal_pack(parent: EntityDevice) -> bool:
+        """Return whether the parent device model can have an internal I8000 battery pack."""
+        model = str(getattr(parent, "attr_device_info", {}).get("model", "")).lower().replace(" ", "")
+        return type(parent).__name__.startswith(
+            ("SolarFlow4000", "SolarFlow3000", "SolarFlow3600"),
+        ) or model.startswith(("solarflow4000", "solarflow3000mix"))
+
+    @staticmethod
     def get_battery_type(
         sn: str,
         pack_type: int | None = None,
@@ -122,7 +130,7 @@ class ZendureBattery(EntityDevice):
 
     def __init__(self, hass: HomeAssistant, sn: str, parent: EntityDevice, pack_type: int | None = None) -> None:
         """Initialize Device."""
-        parent_is_sf4000 = type(parent).__name__.startswith("SolarFlow4000")
+        parent_is_sf4000 = ZendureBattery.has_internal_pack(parent)
         name, model, self.kWh = ZendureBattery.get_battery_type(sn, pack_type, parent_is_sf4000)
         super().__init__(hass, sn, name, model, "", sn, parent.deviceId)
         self.attr_device_info["serial_number"] = sn
@@ -790,6 +798,10 @@ class ZendureDevice(EntityDevice):
                     continue
 
                 if (bat := self.batteries.get(sn, None)) is None:
+                    # A B-serial under an SF4000 or SF3000 Mix is either the internal I8000
+                    # or an AB1000S; wait for a report that carries packType before creating it.
+                    if sn.startswith("B") and "packType" not in b and ZendureBattery.has_internal_pack(self):
+                        continue
                     self.batteries[sn] = ZendureBattery(self.hass, sn, self, b.get("packType"))
 
                 elif bat and b:

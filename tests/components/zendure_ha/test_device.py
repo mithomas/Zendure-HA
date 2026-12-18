@@ -1458,6 +1458,45 @@ def test_sf4000_mix_internal_battery_identification():
     assert kwh_std == 0.96
 
 
+async def test_sf4000_b_serial_pack_waits_for_pack_type_before_creation(hass):
+    """Delta packData without packType on SF4000 defers B-serial pack creation until packType arrives."""
+    definition = make_device_definition(
+        device_id="sf4000_wait",
+        device_name="SF4000 Wait",
+        product_model="solarflow 4000 ac+",
+    )
+    sf4000 = SolarFlow4000AC_Plus(hass, "sf4000_wait", "SF4000 Wait", definition)
+
+    # First delta report after reload omits packType: B-serial pack must wait
+    with patch("custom_components.zendure_ha.entity.EntityDevice.register_pending_entities"):
+        await sf4000.mqttProperties({"packData": [{"sn": "BO4X12345678", "socLevel": 40}]}, "mqtt")
+    assert "BO4X12345678" not in sf4000.batteries
+    assert sf4000.kWh == 0.0
+
+    # Full report with packType=70 creates the 8.0 kWh I8000 internal pack
+    with patch("custom_components.zendure_ha.entity.EntityDevice.register_pending_entities"):
+        await sf4000.mqttProperties({"packData": [{"sn": "BO4X12345678", "packType": 70, "socLevel": 40}]}, "mqtt")
+    assert "BO4X12345678" in sf4000.batteries
+    assert sf4000.batteries["BO4X12345678"].kWh == 8.0
+    assert sf4000.kWh == 8.0
+
+    # Subsequent delta report without packType updates existing pack without changing capacity
+    with patch("custom_components.zendure_ha.entity.EntityDevice.register_pending_entities"):
+        await sf4000.mqttProperties({"packData": [{"sn": "BO4X12345678", "socLevel": 45}]}, "mqtt")
+    assert sf4000.batteries["BO4X12345678"].kWh == 8.0
+    assert sf4000.kWh == 8.0
+
+    # Non-B serial on SF4000 or B serial on SF800 is created immediately without packType
+    with patch("custom_components.zendure_ha.entity.EntityDevice.register_pending_entities"):
+        await sf4000.mqttProperties({"packData": [{"sn": "FO4X12345678", "socLevel": 50}]}, "mqtt")
+    assert sf4000.batteries["FO4X12345678"].kWh == 2.88
+
+    sf800 = make_device(hass, device_id="sf800_wait", device_name="SF800", product_model="solarflow 800")
+    with patch("custom_components.zendure_ha.entity.EntityDevice.register_pending_entities"):
+        await sf800.mqttProperties({"packData": [{"sn": "BO1X12345678", "socLevel": 40}]}, "mqtt")
+    assert sf800.batteries["BO1X12345678"].kWh == 0.96
+
+
 def test_raw_property_sensor_diagnostic_categorization(hass):
     """Raw unmapped property sensors get DIAGNOSTIC category unless excluded, and explicit sensors get icons."""
     device = make_device(hass, device_id="dev_diag", device_name="SF800", product_model="solarflow 800")
